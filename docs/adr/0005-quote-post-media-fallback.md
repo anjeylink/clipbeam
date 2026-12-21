@@ -8,7 +8,7 @@ ADR 0001 made a text post that quotes a video resolve to `no-media`, so that som
 
 Where the quoted post is read from:
 
-- **X.** `quoted_tweet` in the syndication payload, which carries its own `user` and `mediaDetails`. The field name and shape are taken from react-tweet's published types for this endpoint, not from a captured response.
+- **X.** `quote` in the FxTwitter API's `tweet` object, which carries its own `author` and `media` (see ADR 0006). This was `quoted_tweet` in X's syndication payload until that endpoint closed. Neither shape comes from a captured Quote Post response.
 - **Threads embed.** The `QuotePostContainer` block nested in the target, up to the quoted post's own `ActionBarContainer`. If any media follows that block the embed is treated as inconclusive, because it would be the target's own and we have no capture showing where a Quote Post's own media is rendered.
 - **Threads page.** `text_post_app_info.share_info.quoted_post`, which has the same Meta media shape as the post itself.
 

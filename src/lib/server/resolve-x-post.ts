@@ -1,15 +1,16 @@
 import type { XUrlValidation } from "@/lib/parse-post-url";
 import { validateXUrl } from "@/lib/parse-post-url";
 import type { ResolvedMedia } from "@/lib/server/resolved-media";
-import { computeSyndicationToken } from "@/lib/server/twitter-token";
 import { mapTweetJsonToMedia } from "@/lib/server/map-tweet-to-media";
 import { resolveShortLink, ShortLinkResolutionError } from "@/lib/server/resolve-short-link";
 import { MediaResolutionError } from "@/lib/server/media-resolution-error";
 
 /**
  * Resolves an X post (direct or t.co link, already format-validated) to its
- * ResolvedMedia via Twitter's unauthenticated syndication endpoint. Throws
- * MediaResolutionError for every failure the client should see.
+ * ResolvedMedia via the FxTwitter API (api.fxtwitter.com), a free
+ * community-run service. X's own syndication endpoint started rejecting
+ * every unsigned request in December 2026. Throws MediaResolutionError for
+ * every failure the client should see.
  */
 export async function resolveXPost(url: string, validation: XUrlValidation): Promise<ResolvedMedia> {
   let resolvedUrl = url;
@@ -34,26 +35,27 @@ export async function resolveXPost(url: string, validation: XUrlValidation): Pro
     throw new MediaResolutionError("invalid-format");
   }
 
-  const token = computeSyndicationToken(statusId);
-  const syndicationUrl = `https://cdn.syndication.twimg.com/tweet-result?id=${statusId}&token=${token}`;
-
   let res: Response;
   try {
-    res = await fetch(syndicationUrl, { next: { revalidate: 300 } });
+    res = await fetch(`https://api.fxtwitter.com/status/${statusId}`, {
+      next: { revalidate: 300 },
+    });
   } catch {
     throw new MediaResolutionError("unknown");
   }
 
   if (res.status === 404) throw new MediaResolutionError("not-found");
+  // A private (protected) account's post.
+  if (res.status === 401) throw new MediaResolutionError("unsupported-post");
   if (res.status === 429) throw new MediaResolutionError("rate-limited");
   if (!res.ok) throw new MediaResolutionError("unknown");
 
-  let tweetJson: unknown;
+  let body: { tweet?: unknown } | null;
   try {
-    tweetJson = await res.json();
+    body = await res.json();
   } catch {
     throw new MediaResolutionError("unknown");
   }
 
-  return mapTweetJsonToMedia(tweetJson, resolvedUrl);
+  return mapTweetJsonToMedia(body?.tweet, resolvedUrl);
 }

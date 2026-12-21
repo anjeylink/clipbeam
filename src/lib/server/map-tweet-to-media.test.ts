@@ -1,9 +1,18 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { mapTweetJsonToMedia } from "./map-tweet-to-media";
-import { MediaResolutionError } from "./media-resolution-error";
 import type { ResolvedMedia, ResolvedVideoQuality } from "./resolved-media";
 
 const POST_URL = "https://x.com/someone/status/123";
+
+// The `tweet` object of a captured FxTwitter API response.
+function fixtureTweet(name: string): unknown {
+  const body = JSON.parse(
+    readFileSync(join(__dirname, "__fixtures__/x", `${name}.json`), "utf8"),
+  ) as { tweet: unknown };
+  return body.tweet;
+}
 
 // The qualities of a post expected to hold exactly one video.
 function videoQualities(media: ResolvedMedia): ResolvedVideoQuality[] {
@@ -13,41 +22,59 @@ function videoQualities(media: ResolvedMedia): ResolvedVideoQuality[] {
   return item.qualities;
 }
 
+const noMediaError = expect.objectContaining({ code: "no-media" });
+
 describe("mapTweetJsonToMedia", () => {
-  it("throws unsupported-post for a tombstoned tweet", () => {
-    const tombstone = {
-      __typename: "TweetTombstone",
-      tombstone: { text: { text: "This Post is unavailable. Learn more" } },
-    };
-    expect(() => mapTweetJsonToMedia(tombstone, POST_URL)).toThrow(MediaResolutionError);
-    try {
-      mapTweetJsonToMedia(tombstone, POST_URL);
-    } catch (err) {
-      expect((err as MediaResolutionError).code).toBe("unsupported-post");
-    }
+  it("throws unsupported-post when the response has no tweet (not found)", () => {
+    expect(() => mapTweetJsonToMedia(null, POST_URL)).toThrow(
+      expect.objectContaining({ code: "unsupported-post" }),
+    );
   });
 
-  it("throws no-media for a text-only tweet (mediaDetails absent)", () => {
-    const textOnly = { __typename: "Tweet", user: { screen_name: "jack" } };
-    expect(() => mapTweetJsonToMedia(textOnly, POST_URL)).toThrow(MediaResolutionError);
-    try {
-      mapTweetJsonToMedia(textOnly, POST_URL);
-    } catch (err) {
-      expect((err as MediaResolutionError).code).toBe("no-media");
-    }
+  it("throws no-media for a text-only tweet", () => {
+    expect(() => mapTweetJsonToMedia(fixtureTweet("text"), POST_URL)).toThrow(noMediaError);
+  });
+
+  it("maps a captured photo tweet to an image result", () => {
+    const media = mapTweetJsonToMedia(fixtureTweet("photo"), POST_URL);
+    expect(media).toEqual({
+      platform: "x",
+      postUrl: POST_URL,
+      authorHandle: expect.any(String),
+      items: [
+        {
+          kind: "image",
+          imageUrl: expect.stringMatching(/^https:\/\/pbs\.twimg\.com\/media\//),
+        },
+      ],
+    });
+  });
+
+  it("maps a captured video tweet to sorted, mp4-only qualities with a poster", () => {
+    const media = mapTweetJsonToMedia(fixtureTweet("video"), POST_URL);
+    expect(media.authorHandle).toBe("theQbanguy");
+    expect(media.items[0]).toMatchObject({
+      kind: "video",
+      posterUrl: expect.stringMatching(/^https:\/\/pbs\.twimg\.com\//),
+    });
+    const qualities = videoQualities(media);
+    expect(qualities.map((q) => q.label)).toEqual(["1080p", "720p", "360p", "270p"]);
+    expect(qualities.every((q) => q.url.startsWith("https://video.twimg.com/"))).toBe(true);
+    // 10368000 bits/s * 25.583 s / 8 / 1e6
+    expect(qualities[0].approxSizeMb).toBeCloseTo(33.16, 1);
   });
 
   it("maps a multi-media tweet to one item per attachment, in the post's order", () => {
     const mixed = {
-      __typename: "Tweet",
-      user: { screen_name: "someone" },
-      mediaDetails: [
-        { type: "photo", media_url_https: "https://pbs.twimg.com/a.jpg" },
-        {
-          type: "video",
-          media_url_https: "https://pbs.twimg.com/poster.jpg",
-          video_info: {
-            duration_millis: 1000,
+      author: { screen_name: "someone" },
+      media: {
+        all: [
+          { type: "photo", url: "https://pbs.twimg.com/a.jpg" },
+          {
+            type: "video",
+            url: "https://video.twimg.com/vid/1280x720/a.mp4",
+            thumbnail_url: "https://pbs.twimg.com/poster.jpg",
+            duration: 1,
             variants: [
               {
                 content_type: "video/mp4",
@@ -56,9 +83,9 @@ describe("mapTweetJsonToMedia", () => {
               },
             ],
           },
-        },
-        { type: "photo", media_url_https: "https://pbs.twimg.com/b.jpg" },
-      ],
+          { type: "photo", url: "https://pbs.twimg.com/b.jpg" },
+        ],
+      },
     };
     expect(mapTweetJsonToMedia(mixed, POST_URL).items).toEqual([
       { kind: "image", imageUrl: "https://pbs.twimg.com/a.jpg" },
@@ -71,107 +98,58 @@ describe("mapTweetJsonToMedia", () => {
     ]);
   });
 
-  it("drops a video with no mp4 variant rather than the whole post", () => {
+  it("drops a video with no mp4 at all rather than the whole post", () => {
     const tweet = {
-      __typename: "Tweet",
-      user: { screen_name: "someone" },
-      mediaDetails: [
-        { type: "photo", media_url_https: "https://pbs.twimg.com/a.jpg" },
-        { type: "video", media_url_https: "https://pbs.twimg.com/poster.jpg" },
-      ],
+      author: { screen_name: "someone" },
+      media: {
+        all: [
+          { type: "photo", url: "https://pbs.twimg.com/a.jpg" },
+          {
+            type: "video",
+            url: "https://video.twimg.com/a.m3u8",
+            variants: [{ content_type: "application/x-mpegURL", url: "https://video.twimg.com/a.m3u8" }],
+          },
+        ],
+      },
     };
     expect(mapTweetJsonToMedia(tweet, POST_URL).items).toEqual([
       { kind: "image", imageUrl: "https://pbs.twimg.com/a.jpg" },
     ]);
   });
 
-  it("maps a single-photo tweet to an image result", () => {
-    const photo = {
-      __typename: "Tweet",
-      user: { screen_name: "someone" },
-      mediaDetails: [{ type: "photo", media_url_https: "https://pbs.twimg.com/a.jpg" }],
-    };
-    const media = mapTweetJsonToMedia(photo, POST_URL);
-    expect(media).toEqual({
-      platform: "x",
-      postUrl: POST_URL,
-      authorHandle: "someone",
-      items: [{ kind: "image", imageUrl: "https://pbs.twimg.com/a.jpg" }],
-    });
-  });
-
-  it("maps a video tweet to sorted, mp4-only quality variants", () => {
-    const video = {
-      __typename: "Tweet",
-      user: { screen_name: "someone" },
-      mediaDetails: [
-        {
-          type: "video",
-          media_url_https: "https://pbs.twimg.com/poster.jpg",
-          video_info: {
-            duration_millis: 11093,
-            variants: [
-              { content_type: "application/x-mpegURL", url: "https://video.twimg.com/a.m3u8" },
-              {
-                content_type: "video/mp4",
-                url: "https://video.twimg.com/vid/640x360/a.mp4",
-                bitrate: 632000,
-              },
-              {
-                content_type: "video/mp4",
-                url: "https://video.twimg.com/vid/1280x720/a.mp4",
-                bitrate: 2176000,
-              },
-            ],
-          },
-        },
-      ],
-    };
-    const media = mapTweetJsonToMedia(video, POST_URL);
-    const qualities = videoQualities(media);
-    expect(qualities).toHaveLength(2);
-    expect(qualities[0]).toMatchObject({ label: "720p", width: 1280, height: 720 });
-    expect(qualities[0].approxSizeMb).toBeCloseTo(3.02, 1);
-    expect(qualities[1]).toMatchObject({ label: "360p", width: 640, height: 360 });
-  });
-
-  it("maps an animated_gif tweet through the same video path as a regular video", () => {
+  it("maps a gif through the same video path, using its own size when the URL has none", () => {
     const gif = {
-      __typename: "Tweet",
-      user: { screen_name: "someone" },
-      mediaDetails: [
-        {
-          type: "animated_gif",
-          media_url_https: "https://pbs.twimg.com/poster.jpg",
-          video_info: {
-            duration_millis: 3000,
-            variants: [
-              {
-                content_type: "video/mp4",
-                url: "https://video.twimg.com/tweet_video/a.mp4",
-                bitrate: 800000,
-              },
-            ],
+      author: { screen_name: "someone" },
+      media: {
+        all: [
+          {
+            type: "gif",
+            url: "https://video.twimg.com/tweet_video/a.mp4",
+            thumbnail_url: "https://pbs.twimg.com/tweet_video_thumb/a.jpg",
+            width: 480,
+            height: 270,
           },
-        },
-      ],
+        ],
+      },
     };
-    const media = mapTweetJsonToMedia(gif, POST_URL);
-    expect(videoQualities(media)).toHaveLength(1);
+    const qualities = videoQualities(mapTweetJsonToMedia(gif, POST_URL));
+    expect(qualities).toEqual([
+      expect.objectContaining({
+        label: "270p",
+        url: "https://video.twimg.com/tweet_video/a.mp4",
+        approxSizeMb: 0,
+      }),
+    ]);
   });
 
   describe("a Quote Post", () => {
     const quotedPhoto = {
-      user: { screen_name: "original" },
-      mediaDetails: [{ type: "photo", media_url_https: "https://pbs.twimg.com/quoted.jpg" }],
+      author: { screen_name: "original" },
+      media: { all: [{ type: "photo", url: "https://pbs.twimg.com/quoted.jpg" }] },
     };
 
     it("maps a text-only quote to the quoted post's media, credited to its author", () => {
-      const quote = {
-        __typename: "Tweet",
-        user: { screen_name: "quoter" },
-        quoted_tweet: quotedPhoto,
-      };
+      const quote = { author: { screen_name: "quoter" }, quote: quotedPhoto };
       expect(mapTweetJsonToMedia(quote, POST_URL)).toEqual({
         platform: "x",
         postUrl: POST_URL,
@@ -182,10 +160,9 @@ describe("mapTweetJsonToMedia", () => {
 
     it("prefers the quoting post's own media over the quoted post's", () => {
       const quote = {
-        __typename: "Tweet",
-        user: { screen_name: "quoter" },
-        mediaDetails: [{ type: "photo", media_url_https: "https://pbs.twimg.com/own.jpg" }],
-        quoted_tweet: quotedPhoto,
+        author: { screen_name: "quoter" },
+        media: { all: [{ type: "photo", url: "https://pbs.twimg.com/own.jpg" }] },
+        quote: quotedPhoto,
       };
       expect(mapTweetJsonToMedia(quote, POST_URL)).toEqual({
         platform: "x",
@@ -197,13 +174,10 @@ describe("mapTweetJsonToMedia", () => {
 
     it("throws no-media when the quoted post has no media either", () => {
       const quote = {
-        __typename: "Tweet",
-        user: { screen_name: "quoter" },
-        quoted_tweet: { user: { screen_name: "original" } },
+        author: { screen_name: "quoter" },
+        quote: { author: { screen_name: "original" } },
       };
-      expect(() => mapTweetJsonToMedia(quote, POST_URL)).toThrow(
-        expect.objectContaining({ code: "no-media" }),
-      );
+      expect(() => mapTweetJsonToMedia(quote, POST_URL)).toThrow(noMediaError);
     });
   });
 });

@@ -71,24 +71,26 @@ describe("GET /api/resolve", () => {
         ok: true,
         status: 200,
         json: async () => ({
-          __typename: "Tweet",
-          user: { screen_name: "someone" },
-          mediaDetails: [
-            {
-              type: "video",
-              media_url_https: "https://pbs.twimg.com/poster.jpg",
-              video_info: {
-                duration_millis: 11093,
-                variants: [
-                  {
-                    content_type: "video/mp4",
-                    url: "https://video.twimg.com/vid/1280x720/a.mp4",
-                    bitrate: 2176000,
-                  },
-                ],
-              },
+          tweet: {
+            author: { screen_name: "someone" },
+            media: {
+              all: [
+                {
+                  type: "video",
+                  url: "https://video.twimg.com/vid/1280x720/a.mp4",
+                  thumbnail_url: "https://pbs.twimg.com/poster.jpg",
+                  duration: 11.093,
+                  variants: [
+                    {
+                      content_type: "video/mp4",
+                      url: "https://video.twimg.com/vid/1280x720/a.mp4",
+                      bitrate: 2176000,
+                    },
+                  ],
+                },
+              ],
             },
-          ],
+          },
         }),
       })),
     );
@@ -112,9 +114,10 @@ describe("GET /api/resolve", () => {
         ok: true,
         status: 200,
         json: async () => ({
-          __typename: "Tweet",
-          user: { screen_name: "someone" },
-          mediaDetails: [{ type: "photo", media_url_https: "https://pbs.twimg.com/a.jpg" }],
+          tweet: {
+            author: { screen_name: "someone" },
+            media: { all: [{ type: "photo", url: "https://pbs.twimg.com/a.jpg" }] },
+          },
         }),
       })),
     );
@@ -139,9 +142,10 @@ describe("GET /api/resolve", () => {
         ok: true,
         status: 200,
         json: async () => ({
-          __typename: "Tweet",
-          user: { screen_name: "someone" },
-          mediaDetails: [{ type: "photo", media_url_https: "https://evil.example.com/a.jpg" }],
+          tweet: {
+            author: { screen_name: "someone" },
+            media: { all: [{ type: "photo", url: "https://evil.example.com/a.jpg" }] },
+          },
         }),
       })),
     );
@@ -151,29 +155,22 @@ describe("GET /api/resolve", () => {
     expect((await res.json()).code).toBe("unsupported-media-host");
   });
 
-  it("maps a 404 from the syndication endpoint to not-found", async () => {
+  it("maps a 404 from FxTwitter to not-found", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404 })));
     const res = await GET(makeRequest("https://x.com/someone/status/123"));
     expect(res.status).toBe(404);
     expect((await res.json()).code).toBe("not-found");
   });
 
-  it("maps a 429 from the syndication endpoint to rate-limited", async () => {
+  it("maps a 429 from FxTwitter to rate-limited", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 429 })));
     const res = await GET(makeRequest("https://x.com/someone/status/123"));
     expect(res.status).toBe(429);
     expect((await res.json()).code).toBe("rate-limited");
   });
 
-  it("maps a tombstoned tweet to unsupported-post", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({ __typename: "TweetTombstone" }),
-      })),
-    );
+  it("maps a private account's post (401 from FxTwitter) to unsupported-post", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 401 })));
     const res = await GET(makeRequest("https://x.com/someone/status/123"));
     expect(res.status).toBe(422);
     expect((await res.json()).code).toBe("unsupported-post");
@@ -186,12 +183,15 @@ describe("GET /api/resolve", () => {
         ok: true,
         status: 200,
         json: async () => ({
-          __typename: "Tweet",
-          user: { screen_name: "someone" },
-          mediaDetails: [
-            { type: "photo", media_url_https: "https://pbs.twimg.com/a.jpg" },
-            { type: "photo", media_url_https: "https://pbs.twimg.com/b.jpg" },
-          ],
+          tweet: {
+            author: { screen_name: "someone" },
+            media: {
+              all: [
+                { type: "photo", url: "https://pbs.twimg.com/a.jpg" },
+                { type: "photo", url: "https://pbs.twimg.com/b.jpg" },
+              ],
+            },
+          },
         }),
       })),
     );

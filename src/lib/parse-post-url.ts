@@ -172,8 +172,8 @@ function isParsePostUrlErrorCode(value: unknown): value is ParsePostUrlErrorCode
 
 /**
  * Resolves a pasted post URL to its media via the /api/resolve Route
- * Handler, which does the actual extraction server-side (X's syndication
- * endpoint and Threads' and Instagram's pages all block or strip browser calls). Assumes
+ * Handler, which does the actual extraction server-side (the X API we
+ * read and Threads' and Instagram's pages all block or strip browser calls). Assumes
  * the URL has already passed validatePostUrl.
  */
 export async function parsePostUrl(url: string): Promise<ParsedMedia> {

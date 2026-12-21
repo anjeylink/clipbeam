@@ -28,7 +28,7 @@ async function enrichItem(item: ResolvedMediaItem): Promise<ResolvedMediaItem> {
 }
 
 /**
- * The syndication endpoint's per-variant `bitrate` is sometimes missing, in
+ * A video variant's `bitrate` is sometimes missing (an X gif has none), in
  * which case buildVideoQualities' bitrate * duration estimate collapses to
  * 0. Where that happens, probe the CDN directly for a real Content-Length
  * so the quality picker never shows a bogus "0 MB" option. Left as a
